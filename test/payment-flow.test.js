@@ -1800,6 +1800,49 @@ test('regular payment initialization persists and activates a payment attempt', 
   assert.equal(attempt.status, 'payment_initiated');
 });
 
+test('regular payment initialization stores the expected amount in GHS pesewas', async (t) => {
+  const { attempts } = withFakeDigitalForensicsDatabase(t);
+  const regularStore = require('../lib/regular-track-payment-store');
+  const applicant = await regularStore.createApplicant({
+    fullName: 'Test Applicant',
+    email: 'applicant@example.com',
+    phone: '+233201234567',
+    track: 'incident_response'
+  });
+  const paystack = stubPaystackRequest(t, (body) => ({
+    status: true,
+    data: {
+      authorization_url: 'https://checkout.paystack.test/authorize',
+      access_code: 'access-code',
+      reference: body.reference
+    }
+  }));
+  const response = createResponse();
+
+  await initializePayment({
+    method: 'POST',
+    body: {
+      email: applicant.email,
+      track: applicant.track,
+      registrationId: applicant.id,
+      qualificationToken: createApplicantToken(applicant.track)
+    }
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  const attempt = attempts.get(response.body.reference);
+  assert.ok(attempt, 'the handler should persist the payment attempt');
+  // $30 reference price at USD_GHS_RATE 11.55 = GH₵346.50 = 34650 pesewas.
+  assert.equal(attempt.referenceAmount, 30);
+  assert.equal(attempt.expectedCurrency, 'GHS');
+  assert.ok(
+    Number.isSafeInteger(attempt.expectedAmount),
+    'expected_amount is an INTEGER column and must be whole pesewas'
+  );
+  assert.equal(attempt.expectedAmount, 34650);
+  assert.equal(attempt.expectedAmount, paystack.body.amount);
+});
+
 test('regular payment initialization rejects a missing registration', async () => {
   const response = createResponse();
   await initializePayment({
